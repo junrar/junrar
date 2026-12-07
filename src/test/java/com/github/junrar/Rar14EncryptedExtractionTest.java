@@ -199,27 +199,7 @@ class Rar14EncryptedExtractionTest {
             throws Exception {
         try (InputStream is = getClass().getResourceAsStream("rar14-solid-password.rar");
                 Archive archive = new Archive(is, "password")) {
-            assertThat(archive.isOldFormat()).isTrue();
-            assertThat(archive.getMainHeader().isSolid()).isTrue();
-            final List<FileHeader> files = archive.getFileHeaders();
-            assertThat(files)
-                    .extracting(FileHeader::getFileName)
-                    .containsExactly("BIG.TXT", "SECOND.TXT", "THIRD.TXT");
-
-            final String[] expectedSha = {
-                "26eea139ab8117eed88aa434760f5d9bc93e7d9f07de774442e2005880eb1a99",
-                "865961ac8bce35f5d514086c45bcddefa5e4cdcee4a19b8441e605d21e1d211d",
-                "9860a4c20e692b8e23aa233227de5b7cb3fed718fbe6bae4172eccc14514df4e"
-            };
-            for (int i = 0; i < files.size(); i++) {
-                final ByteArrayOutputStream out = new ByteArrayOutputStream();
-                archive.extractFile(files.get(i), out);
-                assertThat(sha256(out.toByteArray()))
-                        .as(
-                                "entry %d (%s) decompressed bytes vs unrar 7.x oracle",
-                                i, files.get(i).getFileName())
-                        .isEqualTo(expectedSha[i]);
-            }
+            assertSolidEntriesExtractByteExact(archive);
         }
     }
 
@@ -240,20 +220,32 @@ class Rar14EncryptedExtractionTest {
 
     @Test
     void rar14SolidEncryptedArchiveExtractsAllEntriesFromFile() throws Exception {
+        try (Archive archive = new Archive(resourceFile("rar14-solid-password.rar"), "password")) {
+            assertSolidEntriesExtractByteExact(archive);
+        }
+    }
+
+    private static void assertSolidEntriesExtractByteExact(final Archive archive) throws Exception {
+        assertThat(archive.isOldFormat()).isTrue();
+        assertThat(archive.getMainHeader().isSolid()).isTrue();
+        final List<FileHeader> files = archive.getFileHeaders();
+        assertThat(files)
+                .extracting(FileHeader::getFileName)
+                .containsExactly("BIG.TXT", "SECOND.TXT", "THIRD.TXT");
+
         final String[] expectedSha = {
             "26eea139ab8117eed88aa434760f5d9bc93e7d9f07de774442e2005880eb1a99",
             "865961ac8bce35f5d514086c45bcddefa5e4cdcee4a19b8441e605d21e1d211d",
             "9860a4c20e692b8e23aa233227de5b7cb3fed718fbe6bae4172eccc14514df4e"
         };
-        try (Archive archive = new Archive(resourceFile("rar14-solid-password.rar"), "password")) {
-            final List<FileHeader> files = archive.getFileHeaders();
-            for (int i = 0; i < files.size(); i++) {
-                final ByteArrayOutputStream out = new ByteArrayOutputStream();
-                archive.extractFile(files.get(i), out);
-                assertThat(sha256(out.toByteArray()))
-                        .as("entry %s", files.get(i).getFileName())
-                        .isEqualTo(expectedSha[i]);
-            }
+        for (int i = 0; i < files.size(); i++) {
+            final ByteArrayOutputStream out = new ByteArrayOutputStream();
+            archive.extractFile(files.get(i), out);
+            assertThat(sha256(out.toByteArray()))
+                    .as(
+                            "entry %d (%s) decompressed bytes vs unrar 7.x oracle",
+                            i, files.get(i).getFileName())
+                    .isEqualTo(expectedSha[i]);
         }
     }
 

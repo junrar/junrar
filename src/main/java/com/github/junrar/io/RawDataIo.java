@@ -121,7 +121,7 @@ public class RawDataIo implements SeekableReadOnlyByteChannel {
             // A well-formed encrypted stream always yields the full block-aligned amount. If the
             // underlying channel reports fewer bytes (truncated/corrupt archive), decrypt only the
             // complete blocks actually read.
-            int available = got < 0 ? 0 : got - got % block;
+            int available = got - got % block;
             if (available <= 0) {
                 return written;
             }
@@ -131,10 +131,9 @@ public class RawDataIo implements SeekableReadOnlyByteChannel {
             } catch (ShortBufferException e) {
                 throw new IOException(e);
             }
-            // `available` is always a multiple of the AES block size, so an AES/CBC/NoPadding
-            // cipher's internal buffer stays empty and this holds for every input. Asserting it
-            // keeps the carry-over below within `leftover`: a cipher that flushed an extra
-            // buffered block would push leftoverLen to 31 and overflow it.
+            // Block-aligned reads keep the block ciphers' internal buffers empty. The legacy
+            // byte ciphers emit one byte per byte read. A cipher that flushed an extra block
+            // could overflow `leftover`, so check that the output length matches the input.
             if (decryptedLen != available) {
                 throw new IOException(
                         "Cipher produced "
