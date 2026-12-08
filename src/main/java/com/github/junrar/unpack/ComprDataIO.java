@@ -90,7 +90,13 @@ public class ComprDataIO {
      */
     private DataHash packHash;
 
-    /** KDF hash key for encrypted files that store a HASHMAC checksum; {@code null} otherwise. */
+    /**
+     * KDF hash key for encrypted files that store a HASHMAC checksum; {@code null} otherwise.
+     *
+     * <p>Owned here: the archive's {@link Rar5Crypt.Kdf5Cache} hands out a copy, so wiping that
+     * cache does not reach this array. It is zeroed through {@link #clearHashMacKey()} whenever it
+     * is replaced and by {@link #wipeKeyMaterial()} on archive close.
+     */
     private byte[] unpHashMacKey;
 
     private int encryption;
@@ -137,7 +143,7 @@ public class ComprDataIO {
         packCrc32.reset();
         unpHash = (hd.getHashType() == Rar5HashType.BLAKE2) ? new Blake2sp() : null;
         packHash = newPackHash(hd);
-        unpHashMacKey = null;
+        clearHashMacKey();
 
         if (hd.getSalt16() != null) {
             initRar5Decipherer(hd);
@@ -190,7 +196,7 @@ public class ComprDataIO {
         final byte[] pwdUtf8 = Rar5Crypt.passwordToUtf8(pw);
         try {
             final Rar5Crypt.Kdf kdf =
-                    Rar5Crypt.deriveKey(pwdUtf8, hd.getSalt16(), hd.getLg2Count());
+                    archive.deriveRar5Key(pwdUtf8, hd.getSalt16(), hd.getLg2Count());
             if (hd.isUsePswCheck() && !Arrays.equals(kdf.pswCheck, hd.getPswCheck())) {
                 throw new WrongPasswordException(
                         "RAR5 password check failed for " + hd.getFileName());
@@ -210,6 +216,23 @@ public class ComprDataIO {
             Arrays.fill(pwdUtf8, (byte) 0);
             Arrays.fill(pw, '\0');
         }
+    }
+
+    /** Zero and drop the retained entry hash key, if any. */
+    private void clearHashMacKey() {
+        if (this.unpHashMacKey != null) {
+            Arrays.fill(this.unpHashMacKey, (byte) 0);
+            this.unpHashMacKey = null;
+        }
+    }
+
+    /**
+     * Terminal secret cleanup, called from {@link Archive#close()}: the entry hash key is a copy
+     * owned by this instance, so wiping the archive's KDF caches cannot clear it. Per-entry
+     * {@link #init(FileHeader)} clears it too, but the last entry read leaves it behind.
+     */
+    public void wipeKeyMaterial() {
+        clearHashMacKey();
     }
 
     /**
