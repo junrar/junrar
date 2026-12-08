@@ -137,7 +137,7 @@ public class ComprDataIO {
         packCrc32.reset();
         unpHash = (hd.getHashType() == Rar5HashType.BLAKE2) ? new Blake2sp() : null;
         packHash = newPackHash(hd);
-        unpHashMacKey = null;
+        wipeHashMacKey();
 
         if (hd.getSalt16() != null) {
             initRar5Decipherer(hd);
@@ -188,9 +188,9 @@ public class ComprDataIO {
         }
         final char[] pw = password.toCharArray();
         final byte[] pwdUtf8 = Rar5Crypt.passwordToUtf8(pw);
+        Rar5Crypt.Kdf kdf = null;
         try {
-            final Rar5Crypt.Kdf kdf =
-                    archive.deriveRar5Key(pwdUtf8, hd.getSalt16(), hd.getLg2Count());
+            kdf = archive.deriveRar5Key(pwdUtf8, hd.getSalt16(), hd.getLg2Count());
             if (hd.isUsePswCheck() && !Arrays.equals(kdf.pswCheck, hd.getPswCheck())) {
                 throw new WrongPasswordException(
                         "RAR5 password check failed for " + hd.getFileName());
@@ -199,7 +199,10 @@ public class ComprDataIO {
                     Rar5Crypt.buildDecipherer(kdf.aesKey, hd.getInitVector()));
             // Encrypted files store a keyed MAC, not the raw checksum (ConvertHashToMAC); keep the
             // hash key so the extract-time checksum can be transformed before comparison (M3.7).
+            // Taking it out of the copy makes this object the owner of that array, so the entry
+            // that replaces it and wipeDecryptionState() are what zero it: the cache cannot.
             if (hd.isUseHashKey()) {
+                wipeHashMacKey();
                 this.unpHashMacKey = kdf.hashKey;
             }
         } catch (final CorruptHeaderException e) {
@@ -209,6 +212,38 @@ public class ComprDataIO {
         } finally {
             Arrays.fill(pwdUtf8, (byte) 0);
             Arrays.fill(pw, '\0');
+            // The cache returned a copy; the cipher keeps its own key schedule, so everything this
+            // entry did not take ownership of is dead here.
+            if (kdf != null) {
+                Arrays.fill(kdf.aesKey, (byte) 0);
+                Arrays.fill(kdf.pswCheck, (byte) 0);
+                if (kdf.hashKey != this.unpHashMacKey) {
+                    Arrays.fill(kdf.hashKey, (byte) 0);
+                }
+            }
+        }
+    }
+
+    /**
+     * Zeroes and drops the hash key this object owns. The key arrives as part of a {@link
+     * Rar5Crypt.Kdf} copy, so it is a separate array from the one in the archive's KDF cache and
+     * the cache's own wipe cannot reach it.
+     */
+    private void wipeHashMacKey() {
+        if (this.unpHashMacKey != null) {
+            Arrays.fill(this.unpHashMacKey, (byte) 0);
+            this.unpHashMacKey = null;
+        }
+    }
+
+    /**
+     * Terminal cleanup for {@code Archive.close()}: zeroes the owned RAR5 hash key and drops the
+     * entry decipherer, neither of which lives in the archive's KDF cache.
+     */
+    public void wipeDecryptionState() {
+        wipeHashMacKey();
+        if (this.underlyingDataIo != null) {
+            this.underlyingDataIo.clearCipher();
         }
     }
 

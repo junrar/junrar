@@ -10,7 +10,8 @@ import org.junit.jupiter.api.Test;
  * Pins the secret hygiene of {@link Rar5Crypt.Kdf5Cache}, the RAR5 twin of {@link
  * Rijndael.Kdf3Cache} (see {@code Kdf3CacheEvictionTest}): entries are zeroed on eviction and on
  * {@link Rar5Crypt.Kdf5Cache#wipe()}, and a returned {@link Rar5Crypt.Kdf} is never the cached
- * array, so zeroing cannot damage key material a caller still holds.
+ * array, so zeroing cannot damage key material a caller still holds. The wipe is terminal, so a
+ * late derivation cannot refill the cache behind the owning archive's close.
  */
 class Kdf5CacheTest {
 
@@ -73,12 +74,53 @@ class Kdf5CacheTest {
         assertThat(privateField(Rar5Crypt.Kdf5Cache.class, "cachePos").get(cache)).isEqualTo(0);
     }
 
+    /**
+     * The isolation rows above all take the miss path, so they stay green even if the lookup never
+     * matches. This one pins the reuse the cache exists for: one slot, one derivation, same entry.
+     */
+    @Test
+    void givenRepeatedTuple_whenDerivedTwice_thenTheCachedEntryIsReused() throws Exception {
+        Rar5Crypt.Kdf5Cache cache = new Rar5Crypt.Kdf5Cache();
+        cache.deriveKey(PASSWORD, salt(0), LG2_COUNT);
+
+        Object[] slots = slots(cache);
+        Object entry = slots[0];
+        assertThat(entry).isNotNull();
+
+        cache.deriveKey(PASSWORD, salt(0), LG2_COUNT);
+
+        assertThat(slots[0]).isSameAs(entry);
+        assertThat(slots[1]).isNull();
+        // A second store would have advanced the write position past the first slot.
+        assertThat(privateField(Rar5Crypt.Kdf5Cache.class, "cachePos").get(cache)).isEqualTo(1);
+    }
+
+    /**
+     * {@link Rar5Crypt.Kdf5Cache#wipe()} is terminal: an extraction thread that outlives the
+     * archive's close still gets correct keys, but nothing repopulates the wiped cache.
+     */
+    @Test
+    void givenWipedCache_whenDerivingAgain_thenKeysAreCorrectAndNothingIsStored() throws Exception {
+        Rar5Crypt.Kdf5Cache cache = new Rar5Crypt.Kdf5Cache();
+        cache.deriveKey(PASSWORD, salt(0), LG2_COUNT);
+        cache.wipe();
+
+        Rar5Crypt.Kdf afterWipe = cache.deriveKey(PASSWORD, salt(0), LG2_COUNT);
+
+        Rar5Crypt.Kdf uncached = Rar5Crypt.deriveKey(PASSWORD, salt(0), LG2_COUNT);
+        assertThat(afterWipe.aesKey).isEqualTo(uncached.aesKey);
+        assertThat(afterWipe.hashKey).isEqualTo(uncached.hashKey);
+        assertThat(afterWipe.pswCheck).isEqualTo(uncached.pswCheck);
+        assertThat(slots(cache)).containsOnlyNulls();
+    }
+
     private static void assertZeroed(Object entry) throws Exception {
         assertThat(field(entry, "pwd")).containsOnly((byte) 0);
         assertThat(field(entry, "salt")).containsOnly((byte) 0);
-        assertThat(kdf(entry).aesKey).containsOnly((byte) 0);
-        assertThat(kdf(entry).hashKey).containsOnly((byte) 0);
-        assertThat(kdf(entry).pswCheck).containsOnly((byte) 0);
+        Rar5Crypt.Kdf kdf = kdf(entry);
+        assertThat(kdf.aesKey).containsOnly((byte) 0);
+        assertThat(kdf.hashKey).containsOnly((byte) 0);
+        assertThat(kdf.pswCheck).containsOnly((byte) 0);
     }
 
     /** The 16-byte RAR5 salt, distinct per index. */

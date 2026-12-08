@@ -1593,8 +1593,14 @@ public class Archive implements Closeable, Iterable<FileHeader> {
         } finally {
             Arrays.fill(pwdUtf8, (byte) 0);
         }
-        if (crypto.usePswCheck && !Arrays.equals(kdf.pswCheck, crypto.pswCheck)) {
-            throw new WrongPasswordException("RAR5 password check failed");
+        try {
+            if (crypto.usePswCheck && !Arrays.equals(kdf.pswCheck, crypto.pswCheck)) {
+                throw new WrongPasswordException("RAR5 password check failed");
+            }
+        } finally {
+            // The cache handed back a copy, which close() cannot reach; the cipher holds its own
+            // key schedule from here on, so this copy has no further use.
+            kdf.wipe();
         }
 
         final RawDataIo rawData = new RawDataIo(this.channel);
@@ -2249,15 +2255,25 @@ public class Archive implements Closeable, Iterable<FileHeader> {
     /**
      * Close the underlying compressed file and wipe the internal password copy along with any
      * derived RAR4 and RAR5 key material.
+     * <p>
+     * The wipe runs in a {@code finally}: a channel that fails to close still propagates its
+     * {@link IOException}, but it must not be the reason the password and the derived keys stay
+     * in the heap. {@link #dataIO} is null while the constructor's own failure path calls this.
      */
     @Override
     public void close() throws IOException {
-        resetChannel();
-        if (this.passwordChars != null) {
-            Arrays.fill(this.passwordChars, '\0');
+        try {
+            resetChannel();
+        } finally {
+            if (this.passwordChars != null) {
+                Arrays.fill(this.passwordChars, '\0');
+            }
+            this.rar4KdfCache.wipe();
+            this.rar5KdfCache.wipe();
+            if (this.dataIO != null) {
+                this.dataIO.wipeDecryptionState();
+            }
         }
-        this.rar4KdfCache.wipe();
-        this.rar5KdfCache.wipe();
     }
 
     /**

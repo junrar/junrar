@@ -56,10 +56,13 @@ public final class Rar5Crypt {
 
         private final CacheItem[] cache = new CacheItem[4];
         private int cachePos = 0;
+        private boolean wiped = false;
 
         /**
          * Cached {@link Rar5Crypt#deriveKey}: derives only on a miss and returns a copy the caller
          * owns, so a later eviction or {@link #wipe()} cannot zero key material still in use.
+         * After {@link #wipe()} the derivation still answers -- an extraction thread can outlive
+         * the owner's close -- but stops storing, so nothing repopulates a wiped cache.
          *
          * @param pwdUtf8 the password as UTF-8 bytes
          * @param salt16 the 16-byte KDF salt
@@ -79,6 +82,9 @@ public final class Rar5Crypt {
                 }
             }
             final Kdf kdf = Rar5Crypt.deriveKey(pwdUtf8, salt16, lg2Count);
+            if (wiped) {
+                return kdf;
+            }
             if (cache[cachePos] != null) {
                 cache[cachePos].wipe();
             }
@@ -87,7 +93,11 @@ public final class Rar5Crypt {
             return kdf.copy();
         }
 
-        /** Zero every cached password and key and drop the entries. */
+        /**
+         * Zero every cached password and key, drop the entries, and retire the cache: it is
+         * terminal, because the only caller is the owning archive's {@code close()}. A volume
+         * switch tears the channel down without coming through here, so it keeps its entries.
+         */
         public synchronized void wipe() {
             for (int i = 0; i < cache.length; i++) {
                 if (cache[i] != null) {
@@ -96,6 +106,7 @@ public final class Rar5Crypt {
                 }
             }
             cachePos = 0;
+            wiped = true;
         }
     }
 
@@ -142,12 +153,26 @@ public final class Rar5Crypt {
         Kdf copy() {
             return new Kdf(aesKey.clone(), hashKey.clone(), pswCheck.clone());
         }
+
+        /**
+         * Zero this instance's three arrays. Callers that own a copy (from
+         * {@link Kdf5Cache#deriveKey} or the static {@link Rar5Crypt#deriveKey}) use it to drop
+         * the key material once the cipher is built, since neither the cache's wipe nor
+         * {@code Archive.close()} can reach an array the caller took away.
+         */
+        public void wipe() {
+            Arrays.fill(aesKey, (byte) 0);
+            Arrays.fill(hashKey, (byte) 0);
+            Arrays.fill(pswCheck, (byte) 0);
+        }
     }
 
     /**
      * Derives the AES key, HMAC hash key and password-check value for a RAR5 password
-     * (unrar {@code SetKey50}, {@code d861246:crypt5.cpp:131-190}). Uncached: retains no key
-     * material past the call. Use {@link Kdf5Cache#deriveKey} for a repeated (password, salt).
+     * (unrar {@code SetKey50}, {@code d861246:crypt5.cpp:131-190}). Does not cache its result,
+     * so nothing but the returned {@link Kdf} refers to the derived keys and the caller decides
+     * when to {@link Kdf#wipe()} them. Use {@link Kdf5Cache#deriveKey} to reuse a derivation
+     * across a repeated (password, salt, count).
      *
      * @param pwdUtf8  the password as UTF-8 bytes (see {@link #passwordToUtf8})
      * @param salt16   the 16-byte KDF salt

@@ -35,6 +35,19 @@ public class RawDataIo implements SeekableReadOnlyByteChannel {
         isEncrypted = true;
     }
 
+    /**
+     * Drops the decipherer and the decrypted bytes buffered behind it. Terminal: the owning
+     * {@code ComprDataIO} installs a fresh {@link RawDataIo} for every entry and every volume, so
+     * nothing re-reads through a cleared one.
+     */
+    public void clearCipher() {
+        this.cipher = null;
+        this.isEncrypted = false;
+        Arrays.fill(leftover, (byte) 0);
+        this.leftoverPos = 0;
+        this.leftoverLen = 0;
+    }
+
     @Override
     public long getPosition() throws IOException {
         return underlyingByteChannel.getPosition();
