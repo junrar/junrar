@@ -12,6 +12,7 @@ import com.github.junrar.rarfile.rar5.Rar5RedirType;
 import com.github.junrar.rarfile.rar5.Rar5Redirection;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -439,6 +440,90 @@ public class LocalFolderExtractorTest {
 
         assertThat(thrown).isExactlyInstanceOf(UnsafeLinkException.class);
         assertThat(Files.exists(dest.resolve("L"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+    }
+
+    /**
+     * link(2) does not follow a symlink on Linux, so a hardlink to {@code a/b/L -> ../../x} is a
+     * second {@code ../../x} symlink. Named {@code H} at the root, it resolves to {@code
+     * <dest>/../../x}. The copied target is checked from the hardlink's own directory.
+     */
+    @DisabledOnOs(OS.WINDOWS)
+    @Test
+    public void hardlinkToSymlinkCannotEscapeDestination() throws Exception {
+        final Path root = Files.createTempDirectory(tempFolder.toPath(), "hardlink-symlink");
+        final Path dest = Files.createDirectories(root.resolve("x/extract"));
+        final LocalFolderExtractor lfe = new LocalFolderExtractor(dest.toFile());
+        lfe.extract(mock(Archive.class), symlinkHeader("a/b/L", "../../x"));
+        final FileHeader fh = mock(FileHeader.class);
+        when(fh.getFileName()).thenReturn("H");
+        when(fh.getRedirection())
+                .thenReturn(new Rar5Redirection(Rar5RedirType.HARDLINK, false, "a/b/L"));
+
+        final Throwable thrown = catchThrowable(() -> lfe.extract(mock(Archive.class), fh));
+
+        assertThat(thrown).isExactlyInstanceOf(UnsafeLinkException.class);
+        assertThat(Files.exists(dest.resolve("H"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+    }
+
+    /**
+     * The counterpart of the guard above: a hardlink to a symlink whose target still resolves
+     * inside the destination from the new link's own directory must keep extracting. {@code d/L ->
+     * ../payload.txt} re-measured from {@code d/H} is still {@code <dest>/payload.txt}, so the
+     * entry is created and reads the in-root referent. Whether the new name ends up as a second
+     * symlink (Linux) or as a hardlink to the referent is provider-specific, so the assertion pins
+     * the referent rather than the link type.
+     */
+    @DisabledOnOs(OS.WINDOWS)
+    @Test
+    public void hardlinkToSymlinkInsideDestinationIsCreated() throws Exception {
+        final Path root = Files.createTempDirectory(tempFolder.toPath(), "hardlink-symlink-benign");
+        final Path dest = Files.createDirectories(root.resolve("extract"));
+        final Path payload =
+                Files.write(
+                        dest.resolve("payload.txt"), "in-root".getBytes(StandardCharsets.UTF_8));
+        final LocalFolderExtractor lfe = new LocalFolderExtractor(dest.toFile());
+        lfe.extract(mock(Archive.class), symlinkHeader("d/L", "../payload.txt"));
+        final FileHeader fh = mock(FileHeader.class);
+        when(fh.getFileName()).thenReturn("d/H");
+        when(fh.getRedirection())
+                .thenReturn(new Rar5Redirection(Rar5RedirType.HARDLINK, false, "d/L"));
+
+        final File created = lfe.extract(mock(Archive.class), fh);
+
+        assertThat(created.getCanonicalFile())
+                .isEqualTo(new File(dest.toFile(), "d/H").getCanonicalFile());
+        final Path hardlink = dest.resolve("d/H");
+        assertThat(Files.exists(hardlink, LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.isSameFile(hardlink, payload)).isTrue();
+        assertThat(Files.readAllLines(hardlink)).containsExactly("in-root");
+    }
+
+    /**
+     * FILE_COPY keeps following the symlink: {@code Files.copy} dereferences the source, so a copy
+     * of {@code d/L -> ../payload.txt} is a plain regular file holding the referent's bytes. The
+     * hardlink guard must leave that path alone.
+     */
+    @DisabledOnOs(OS.WINDOWS)
+    @Test
+    public void fileCopyOfSymlinkYieldsRegularFileWithReferentContents() throws Exception {
+        final Path root = Files.createTempDirectory(tempFolder.toPath(), "file-copy-symlink");
+        final Path dest = Files.createDirectories(root.resolve("extract"));
+        Files.write(dest.resolve("payload.txt"), "in-root".getBytes(StandardCharsets.UTF_8));
+        final LocalFolderExtractor lfe = new LocalFolderExtractor(dest.toFile());
+        lfe.extract(mock(Archive.class), symlinkHeader("d/L", "../payload.txt"));
+        final FileHeader fh = mock(FileHeader.class);
+        when(fh.getFileName()).thenReturn("C");
+        when(fh.getRedirection())
+                .thenReturn(new Rar5Redirection(Rar5RedirType.FILE_COPY, false, "d/L"));
+
+        final File created = lfe.extract(mock(Archive.class), fh);
+
+        assertThat(created.getCanonicalFile())
+                .isEqualTo(new File(dest.toFile(), "C").getCanonicalFile());
+        final Path copy = dest.resolve("C");
+        assertThat(Files.isSymbolicLink(copy)).isFalse();
+        assertThat(Files.isRegularFile(copy, LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readAllLines(copy)).containsExactly("in-root");
     }
 
     @DisabledOnOs(OS.WINDOWS)
