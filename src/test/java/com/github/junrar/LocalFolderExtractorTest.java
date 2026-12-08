@@ -449,7 +449,7 @@ public class LocalFolderExtractorTest {
     @DisabledOnOs(OS.WINDOWS)
     @Test
     public void hardlinkToSymlinkCannotEscapeDestination() throws Exception {
-        final Path root = Files.createTempDirectory("hardlink-to-symlink");
+        final Path root = Files.createTempDirectory(tempFolder.toPath(), "hardlink-to-symlink");
         final Path dest = Files.createDirectories(root.resolve("extract"));
         final LocalFolderExtractor lfe = new LocalFolderExtractor(dest.toFile());
         lfe.extract(mock(Archive.class), symlinkHeader("a/b/c/S", "../../../x"));
@@ -462,6 +462,67 @@ public class LocalFolderExtractorTest {
 
         assertThat(thrown).isExactlyInstanceOf(UnsafeLinkException.class);
         assertThat(Files.exists(dest.resolve("L"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+    }
+
+    /**
+     * The guard above is positional, not a refusal of every hardlink to a symlink: a link created
+     * next to the symlink resolves its relative target from the same directory, so it stays inside
+     * and must be extracted. Linux link(2) copies the symlink itself and the target has to survive
+     * byte for byte; macOS follows it and writes a second name for the referent. Either way the
+     * name resolves to the in-root referent.
+     */
+    @DisabledOnOs(OS.WINDOWS)
+    @Test
+    public void hardlinkToSafeSymlinkIsExtracted() throws Exception {
+        final Path root = Files.createTempDirectory(tempFolder.toPath(), "hardlink-safe-symlink");
+        final Path dest = Files.createDirectories(root.resolve("extract"));
+        final LocalFolderExtractor lfe = new LocalFolderExtractor(dest.toFile());
+        Files.write(dest.resolve("t.txt"), new byte[] {7});
+        lfe.extract(mock(Archive.class), symlinkHeader("d/S", "../t.txt"));
+        final FileHeader fh = mock(FileHeader.class);
+        when(fh.getFileName()).thenReturn("d/L");
+        when(fh.getRedirection())
+                .thenReturn(new Rar5Redirection(Rar5RedirType.HARDLINK, false, "d/S"));
+
+        final File written = lfe.extract(mock(Archive.class), fh);
+
+        final Path link = dest.resolve("d/L");
+        assertThat(written).isEqualTo(link.toFile());
+        assertThat(Files.exists(link, LinkOption.NOFOLLOW_LINKS)).isTrue();
+        if (Files.isSymbolicLink(link)) {
+            assertThat(Files.readSymbolicLink(link).toString()).isEqualTo("../t.txt");
+        }
+        assertThat(Files.readAllBytes(link)).isEqualTo(new byte[] {7});
+        assertThat(Files.readAllBytes(dest.resolve("d/S"))).isEqualTo(new byte[] {7});
+    }
+
+    /**
+     * FILE_COPY reads through a symlinked source instead of relinking it, so the containment check
+     * for the copied target does not apply to it: {@code C} is a regular file at the destination
+     * root holding the referent's bytes, even though the source symlink's own target would not
+     * resolve inside from there.
+     */
+    @DisabledOnOs(OS.WINDOWS)
+    @Test
+    public void fileCopyThroughSymlinkWritesRegularFile() throws Exception {
+        final Path root = Files.createTempDirectory(tempFolder.toPath(), "file-copy-symlink-src");
+        final Path dest = Files.createDirectories(root.resolve("extract"));
+        final LocalFolderExtractor lfe = new LocalFolderExtractor(dest.toFile());
+        Files.write(dest.resolve("t.txt"), new byte[] {7});
+        lfe.extract(mock(Archive.class), symlinkHeader("d/S", "../t.txt"));
+        final FileHeader fh = mock(FileHeader.class);
+        when(fh.getFileName()).thenReturn("C");
+        when(fh.getRedirection())
+                .thenReturn(new Rar5Redirection(Rar5RedirType.FILE_COPY, false, "d/S"));
+
+        final File written = lfe.extract(mock(Archive.class), fh);
+
+        final Path copy = dest.resolve("C");
+        assertThat(written).isEqualTo(copy.toFile());
+        assertThat(Files.isSymbolicLink(copy)).isFalse();
+        assertThat(Files.isRegularFile(copy, LinkOption.NOFOLLOW_LINKS)).isTrue();
+        assertThat(Files.readAllBytes(copy)).isEqualTo(new byte[] {7});
+        assertThat(Files.readAllBytes(dest.resolve("t.txt"))).isEqualTo(new byte[] {7});
     }
 
     @DisabledOnOs(OS.WINDOWS)

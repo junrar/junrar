@@ -121,9 +121,8 @@ class LocalFolderExtractor {
             case JUNCTION:
                 return createSymlink(linkFile, srcName, redir);
             case HARDLINK:
-                return createLink(linkFile, srcName, redir, false);
             case FILE_COPY:
-                return createLink(linkFile, srcName, redir, true);
+                return createLink(linkFile, srcName, redir);
             default:
                 return null;
         }
@@ -150,12 +149,9 @@ class LocalFolderExtractor {
         return linkFile;
     }
 
-    private File createLink(
-            final File linkFile,
-            final String srcName,
-            final Rar5Redirection redir,
-            final boolean copy)
+    private File createLink(final File linkFile, final String srcName, final Rar5Redirection redir)
             throws RarException, IOException {
+        final boolean copy = redir.getType() == Rar5RedirType.FILE_COPY;
         final File target = resolveTargetWithinDestination(redir.getTarget());
         if (!copy && Files.isSymbolicLink(target.toPath())) {
             // Linux link(2) does not follow a symlink: the new name is a second symlink with the
