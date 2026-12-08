@@ -67,15 +67,25 @@ public final class Rar5Crypt {
      * every encrypted RAR5 entry carries its own salt, an archive with more than four of them
      * evicts continuously, so an evicted entry is zeroed as it is dropped rather than left to the
      * GC with its secrets intact.
+     *
+     * <p>{@link #wipe()} is terminal: it closes the cache, so a derivation that races the owning
+     * archive's close -- an {@code InputStream} handed out by {@code getInputStream()} is read on
+     * a worker that an early stream close does not wait for -- still gets its key material but
+     * caches nothing, and the one-time wipe stays final. A volume switch does not wipe, so an
+     * ordinary multi-volume read keeps reusing the cache.
      */
     public static final class Kdf5Cache {
 
         private final CacheItem[] cache = new CacheItem[4];
         private int cachePos = 0;
+        private boolean closed = false;
 
         /**
          * Derives the key material for this (password, salt, iteration count), reusing a cached
          * derivation when all three repeat.
+         *
+         * <p>Once {@link #wipe()} has run the derivation is uncached, so nothing is stored after
+         * the owning archive's terminal cleanup.
          *
          * @param pwdUtf8  the password as UTF-8 bytes (see {@link #passwordToUtf8})
          * @param salt16   the 16-byte KDF salt
@@ -87,6 +97,9 @@ public final class Rar5Crypt {
         public synchronized Kdf deriveKey(
                 final byte[] pwdUtf8, final byte[] salt16, final int lg2Count)
                 throws CorruptHeaderException {
+            if (closed) {
+                return Rar5Crypt.deriveKey(pwdUtf8, salt16, lg2Count);
+            }
             for (final CacheItem item : cache) {
                 if (item != null
                         && item.lg2Count == lg2Count
@@ -110,9 +123,9 @@ public final class Rar5Crypt {
         }
 
         /**
-         * Zero every cached password, AES key, hash key and password-check value and drop the
-         * entries. Eviction on a cache miss zeroes the entry it replaces by the same route, so
-         * this is not the only zeroing path.
+         * Zero every cached password, AES key, hash key and password-check value, drop the entries
+         * and close the cache to further writes. Eviction on a cache miss zeroes the entry it
+         * replaces by the same route, so this is not the only zeroing path.
          */
         public synchronized void wipe() {
             for (int i = 0; i < cache.length; i++) {
@@ -122,6 +135,7 @@ public final class Rar5Crypt {
                 }
             }
             cachePos = 0;
+            closed = true;
         }
     }
 

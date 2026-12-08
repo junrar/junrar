@@ -2254,15 +2254,35 @@ public class Archive implements Closeable, Iterable<FileHeader> {
     /**
      * Close the underlying compressed file and wipe the internal password copy along with any
      * derived RAR4 and RAR5 key material.
+     *
+     * <p>The wipe runs in a {@code finally}: a volume channel that fails to close must not leave
+     * the password and the derived keys in the heap. The close failure still propagates.
      */
     @Override
     public void close() throws IOException {
-        resetChannel();
+        try {
+            resetChannel();
+        } finally {
+            wipeKeyMaterial();
+        }
+    }
+
+    /**
+     * Terminal secret cleanup, the counterpart of {@link #resetChannel()}: zero the password copy,
+     * wipe both KDF caches and drop the entry key material {@link ComprDataIO} owns.
+     *
+     * <p>{@link #dataIO} is read defensively because the constructor's failure path calls
+     * {@link #close()} before it is assigned.
+     */
+    private void wipeKeyMaterial() {
         if (this.passwordChars != null) {
             Arrays.fill(this.passwordChars, '\0');
         }
         this.rar4KdfCache.wipe();
         this.rar5KdfCache.wipe();
+        if (this.dataIO != null) {
+            this.dataIO.wipeKeyMaterial();
+        }
     }
 
     /**
