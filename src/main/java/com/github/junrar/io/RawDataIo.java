@@ -110,17 +110,16 @@ public class RawDataIo implements SeekableReadOnlyByteChannel {
                 // CBC adds one block. The surplus is never populated -- see the invariant below.
                 plainScratch = new byte[blockAligned + 16];
             }
-            // Clear before use: SeekableReadOnlyInputStream.readFully reports the requested count
-            // even at EOF (RandomAccessInputStream.readFully breaks out of its fill loop), so on a
-            // truncated archive the tail of this reused array is whatever the previous read left
-            // there. Zeroing keeps a corrupt archive's output reproducible and identical to the
-            // old per-call `new byte[]` behaviour instead of a function of earlier reads.
+            // Clear before use: the scratch array is reused across calls, and the pad below
+            // consumes whatever sits past the last byte read. Zeroing keeps the plaintext a
+            // function of the archive alone, not of earlier reads.
             Arrays.fill(cipherScratch, 0, blockAligned, (byte) 0);
             int got = underlyingByteChannel.readFully(cipherScratch, blockAligned);
-            // A well-formed encrypted stream always yields the full block-aligned amount. If the
-            // underlying channel reports fewer bytes (truncated/corrupt archive), decrypt only the
-            // complete 16-byte blocks actually read.
-            int available = got < 0 ? 0 : got - (got & 0xF);
+            // A legacy RAR's PackSize is not block-aligned, so the entry's last chunk ends
+            // mid-block and the channel has fewer bytes than the cipher needs. Pad that final
+            // block out with the zeros already in the scratch -- the surplus plaintext is
+            // dropped below, since only `need` bytes are handed to the caller.
+            int available = got <= 0 ? 0 : Math.min(blockAligned, got + ((16 - (got & 0xF)) & 0xF));
             if (available <= 0) {
                 return written;
             }
