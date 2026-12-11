@@ -45,8 +45,17 @@ public class SeekableReadOnlyInputStream implements SeekableReadOnlyByteChannel 
 
     @Override
     public int readFully(byte[] buffer, int count) throws IOException {
-        is.readFully(buffer, count);
-        return count;
+        // Fill here rather than through RandomAccessInputStream.readFully, whose void return
+        // cannot carry the short count this interface promises on a truncated source.
+        int filled = 0;
+        while (filled < count) {
+            final int read = is.read(buffer, filled, count - filled);
+            if (read < 0) {
+                break;
+            }
+            filled += read;
+        }
+        return filled;
     }
 
     @Override

@@ -74,6 +74,10 @@ public final class RandomAccessInputStream extends InputStream {
         } else {
             byte[] abyte1 = (byte[]) data.elementAt((int) (pointer >>> BLOCK_SHIFT));
             int k = Math.min(len, BLOCK_SIZE - (int) (pointer & BLOCK_MASK));
+            // The source can end inside a block: readUntil still caches the whole block, and
+            // everything past l is the zeroed tail of the freshly allocated byte[BLOCK_SIZE],
+            // never bytes that were read. Hand out only what the cache actually holds.
+            k = (int) Math.min(k, l - pointer);
             System.arraycopy(abyte1, (int) (pointer & BLOCK_MASK), bytes, off, k);
             pointer += k;
             return k;
