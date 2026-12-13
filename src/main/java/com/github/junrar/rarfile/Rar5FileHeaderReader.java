@@ -90,8 +90,9 @@ public final class Rar5FileHeaderReader {
      *               {@link Rar5BlockType#FILE} or {@link Rar5BlockType#SERVICE}.
      * @param header the full header buffer, length == {@code base.getRar5HeaderSize()}.
      * @return the populated unified {@link FileHeader}.
-     * @throws CorruptHeaderException on a non-positive or oversized name, a name running past
-     *                                the header buffer, or a name failing {@code
+     * @throws CorruptHeaderException on a declared unpacked size that does not fit a signed
+     *                                64-bit count, a non-positive or oversized name, a name
+     *                                running past the header buffer, or a name failing {@code
      *                                FileHeader#isFilenameValid} (C10).
      */
     public static FileHeader read(final Rar5BaseBlock base, final byte[] header)
@@ -113,6 +114,16 @@ public final class Rar5FileHeaderReader {
         final long rawUnpSize = v.read();
         pos = v.position();
         p.unknownUnpSize = (fileFlags & FHFL_UNPUNKNOWN) != 0;
+        // The vint is unsigned on the wire, so bit 63 set has no signed 64-bit form. The RAR3
+        // reader refuses that shape rather than hand a caller the negative number those bits
+        // read as; without the same guard here the entry lists a negative getUnpSize() and
+        // extracts as an empty file, on an archive that reports no broken headers. Only the
+        // declared value is checked: under FHFL_UNPUNKNOWN unrar discards it unread.
+        if (!p.unknownUnpSize && rawUnpSize < 0) {
+            throw new CorruptHeaderException(
+                    "RAR5 file header declares an unpacked size that does not fit a signed"
+                            + " 64-bit count");
+        }
         // Unknown size means "unpack until the data ends" (unrar INT64NDF, d861246:arcread.cpp:
         // 818-819), the same unbounded value the RAR3 reader gives its 0xffffffff marker. A -1 here
         // capped every write at nothing and silently extracted such entries as empty.

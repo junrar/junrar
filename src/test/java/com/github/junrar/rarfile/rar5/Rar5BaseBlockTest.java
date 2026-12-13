@@ -204,6 +204,34 @@ class Rar5BaseBlockTest {
                 .isExactlyInstanceOf(CorruptHeaderException.class);
     }
 
+    /**
+     * The ExtraSize vint is unsigned on the wire, so bit 63 set names a size far past the 2 MB
+     * header cap. Read into a signed long it is negative instead, and the {@code >= HeadSize}
+     * bound only rejects values above the buffer -- the low 32 bits here (header size + 5) are
+     * what the extra-area readers then truncate it back to, giving a start offset below zero.
+     */
+    @Test
+    void extraSizeWithBitSixtyThreeSetRejected() {
+        // Craft once to learn the header size, then re-craft with that size + 5 in the low word.
+        final byte[] probe =
+                craft(
+                        Rar5BlockType.FILE.getValue(),
+                        Rar5BaseBlock.HFL_EXTRA,
+                        0xFFFFFFFF00000000L,
+                        null,
+                        0);
+        final byte[] buf =
+                craft(
+                        Rar5BlockType.FILE.getValue(),
+                        Rar5BaseBlock.HFL_EXTRA,
+                        0xFFFFFFFF00000000L | (probe.length + 5),
+                        null,
+                        0);
+        assertThat(catchThrowable(() -> Rar5BaseBlock.parse(buf, false)))
+                .isExactlyInstanceOf(CorruptHeaderException.class)
+                .hasMessageContaining("ExtraSize");
+    }
+
     @Test
     void unknownSkippableTypeParses() throws Exception {
         final byte[] buf = craft(0x40, Rar5BaseBlock.HFL_SKIPIFUNKNOWN, null, null, 2);
