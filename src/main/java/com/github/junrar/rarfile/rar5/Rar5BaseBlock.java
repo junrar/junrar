@@ -166,8 +166,11 @@ public class Rar5BaseBlock extends BaseBlock {
         long extraSize = 0;
         if ((flags & HFL_EXTRA) != 0) {
             extraSize = reader.read();
-            // unrar: ExtraSize >= HeadSize is corrupt (d861246:arcread.cpp:700-707).
-            if (extraSize >= header.length) {
+            // unrar: ExtraSize >= HeadSize is corrupt (d861246:arcread.cpp:700-707). Both sides
+            // are uint64 there, so the comparison is unsigned: a vint with bit 63 set names a
+            // size far beyond the 2 MB header cap, not a negative one, and a signed compare
+            // would wave it through for the extra-area readers to turn into an offset.
+            if (Long.compareUnsigned(extraSize, header.length) >= 0) {
                 throw new CorruptHeaderException("RAR5 ExtraSize >= HeaderSize");
             }
         }

@@ -505,6 +505,31 @@ class Rar5FileHeaderReaderTest {
                 .isExactlyInstanceOf(CorruptHeaderException.class);
     }
 
+    /**
+     * An UnpSize vint with bit 63 set has no signed 64-bit form. Before the guard the entry
+     * parsed clean and carried that value through to {@code getUnpSize()}, where extraction
+     * capped every write at nothing and produced an empty file with no error -- the RAR3 reader
+     * refuses the same shape ("does not fit a signed 64-bit count").
+     */
+    @Test
+    void unpackedSizeNotFittingSignedSixtyFourBitsRejected() {
+        final byte[] fixed =
+                fixedFields(0, 0x8000000000000000L, 0, null, null, 0, 0, name("neg.txt"));
+        assertThat(catchThrowable(() -> parse(craft(Rar5BlockType.FILE.getValue(), fixed, null))))
+                .isExactlyInstanceOf(CorruptHeaderException.class)
+                .hasMessageContaining("unpacked size");
+    }
+
+    /** Under FHFL_UNPUNKNOWN unrar discards the declared size unread, so it is not checked. */
+    @Test
+    void unknownUnpackedSizeIgnoresTheDeclaredValue() throws Exception {
+        final byte[] fixed =
+                fixedFields(0x0008, 0x8000000000000000L, 0, null, null, 0, 0, name("unk.txt"));
+        final FileHeader fh = parse(craft(Rar5BlockType.FILE.getValue(), fixed, null));
+        assertThat(fh.isUnpSizeUnknown()).isTrue();
+        assertThat(fh.getFullUnpackSize()).isEqualTo(Long.MAX_VALUE);
+    }
+
     @Test
     void nonUtf8NameBytesDecodeToReplacementCharsWithoutCrashing() throws Exception {
         final byte[] nameBytes = {(byte) 0xFF, (byte) 0xFE, 'a', 'b', '.', 't', 'x', 't'};

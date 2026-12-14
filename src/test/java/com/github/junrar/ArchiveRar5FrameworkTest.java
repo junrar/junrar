@@ -207,4 +207,47 @@ class ArchiveRar5FrameworkTest {
         assertThat(catchThrowable(() -> new Archive(writeTemp("rar5-negdata.rar", bytes)).close()))
                 .isExactlyInstanceOf(CorruptHeaderException.class);
     }
+
+    @Test
+    @Timeout(15)
+    void extraSizeWithBitSixtyThreeSetRejectsInsteadOfOpeningWithoutEntries() throws Exception {
+        // A CRC-valid FILE block declaring HFL_EXTRA with an ExtraSize vint whose bit 63 is set
+        // and whose low word is HeaderSize + 5. Signed, that value is below the buffer length,
+        // so the ExtraSize bound passes; truncated back to an int it exceeds HeaderSize, and the
+        // extra-area loop starts five bytes before the header. The read must reject the block,
+        // not raise an unchecked bounds error that Archive's catch-all turns into an archive
+        // which opens with no entries and no exception (the GHSA-h76x-7cgm-p442 shape).
+        final byte[] content = new byte[20]; // HeadSize(1) Type(1) Flags(1) ExtraSize(10) + 7
+        int p = 0;
+        content[p++] = 0x13; // HeadSize vint = 19 (bytes following this field)
+        content[p++] = 0x02; // Type = HEAD_FILE
+        content[p++] = 0x01; // Flags = HFL_EXTRA
+        final int headerSize = 4 + content.length;
+        final long extraSize = 0xFFFFFFFF00000000L | (headerSize + 5);
+        for (int i = 0; i < 10; i++) {
+            final int b = (int) ((extraSize >>> (7 * i)) & 0x7f);
+            content[p++] = (byte) (i == 9 ? b : b | 0x80);
+        }
+        content[p++] = 0x00; // FileFlags
+        content[p++] = 0x00; // UnpSize
+        content[p++] = 0x00; // FileAttr
+        content[p++] = 0x00; // CompInfo: method 0, RAR5 algorithm, minimum dictionary
+        content[p++] = 0x00; // HostOS
+        content[p++] = 0x01; // NameSize
+        content[p] = 'a';
+        final byte[] header = new byte[headerSize];
+        System.arraycopy(content, 0, header, 4, content.length);
+        final int crc = RarCRC.computeHeaderCrc32(header, 4, header.length - 4);
+        header[0] = (byte) crc;
+        header[1] = (byte) (crc >>> 8);
+        header[2] = (byte) (crc >>> 16);
+        header[3] = (byte) (crc >>> 24);
+        final byte[] bytes = new byte[MARKER50.length + header.length];
+        System.arraycopy(MARKER50, 0, bytes, 0, MARKER50.length);
+        System.arraycopy(header, 0, bytes, MARKER50.length, header.length);
+        assertThat(
+                        catchThrowable(
+                                () -> new Archive(writeTemp("rar5-extrasize.rar", bytes)).close()))
+                .isExactlyInstanceOf(CorruptHeaderException.class);
+    }
 }
