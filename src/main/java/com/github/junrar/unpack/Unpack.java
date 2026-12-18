@@ -1013,11 +1013,12 @@ public final class Unpack extends Unpack20 {
                 return (false);
             }
             int CurSize = StackFilter.getPrg().getGlobalData().size();
-            if (CurSize < DataSize + RarVM.VM_FIXEDGLOBALSIZE) {
-                // StackFilter->Prg.GlobalData.Add(DataSize+VM_FIXEDGLOBALSIZE-CurSize);
-                StackFilter.getPrg()
-                        .getGlobalData()
-                        .setSize(DataSize + RarVM.VM_FIXEDGLOBALSIZE - CurSize);
+            int NeededSize = DataSize + RarVM.VM_FIXEDGLOBALSIZE;
+            // StackFilter->Prg.GlobalData.Add(DataSize+VM_FIXEDGLOBALSIZE-CurSize);
+            // Array::Add appends its argument and Array::Realloc zeroes what it appends, so the
+            // buffer ends up NeededSize long with the fixed area still in front of the block.
+            for (int i = CurSize; i < NeededSize; i++) {
+                StackFilter.getPrg().getGlobalData().add((byte) 0);
             }
             int offset = RarVM.VM_FIXEDGLOBALSIZE;
             globalData = StackFilter.getPrg().getGlobalData();

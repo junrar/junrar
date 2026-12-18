@@ -4,10 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
 import com.github.junrar.exception.RarException;
+import com.github.junrar.unpack.vm.RarVM;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Vector;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -95,6 +97,30 @@ class UnpackFilterStackLimitTest {
         Unpack unpack = withOneFilter();
 
         assertThat(addVmCode(unpack, 0x08, bytes(0x03, 0xff, 0xff, 0xff, 0xff, 0x04, 0))).isFalse();
+    }
+
+    @Test
+    void givenOptionalDataBlock_whenAddingFilter_thenKeepsTheFixedGlobalAreaAndTheBlock()
+            throws Exception {
+        Unpack unpack = withOneFilter();
+
+        // ReadData(BlockStart=0) over 6 bits, then the 10-bit ReadData form carrying
+        // DataSize=16, which lands the 16 parameter bytes on a byte boundary.
+        List<Byte> vmCode = bytes(0x01, 0x10);
+        Byte[] block = new Byte[16];
+        for (int i = 0; i < block.length; i++) {
+            block[i] = (byte) (0xa0 + i);
+            vmCode.add(block[i]);
+        }
+
+        assertThat(addVmCode(unpack, 0x08, vmCode)).isTrue();
+
+        Vector<Byte> globalData = lastStackFilter(unpack).getPrg().getGlobalData();
+        assertThat(globalData).hasSize(RarVM.VM_FIXEDGLOBALSIZE + block.length);
+        assertThat(globalData.subList(RarVM.VM_FIXEDGLOBALSIZE, globalData.size()))
+                .containsExactly(block);
+        // The register image in the fixed area is still readable behind the block.
+        assertThat(globalData.subList(0, RarVM.VM_FIXEDGLOBALSIZE)).doesNotContainNull();
     }
 
     @Test
