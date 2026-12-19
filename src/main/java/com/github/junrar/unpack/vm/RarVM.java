@@ -134,7 +134,14 @@ public class RarVM {
         // (Type==VMSF_NONE) is a no-op filter (FilteredDataSize=0).
         if (prg.getType() != VMStandardFilters.VMSF_NONE) {
             ExecuteStandardFilter(prg.getType());
-            int blockSize = prg.getInitR()[4];
+            // unrar: uint BlockSize=Prg->InitR[4] & VM_MEMMASK (d861246:rarvm.cpp,
+            // RarVM::Execute). R[4] is the filter block length the compressed stream
+            // declared, not a length this VM derived, and Unpack.UnpWriteBuf sizes its
+            // copy buffer from FilteredDataSize and then reads mem[FilteredDataOffset+i]
+            // for the whole of it, so the mask is what keeps the published region inside
+            // the VM buffer. Without it a declared length of, say, 0x7fffffff reaches
+            // new byte[0x7fffffff] and an index 0x40004 past the end of mem.
+            int blockSize = prg.getInitR()[4] & VM_MEMMASK;
             prg.setFilteredDataSize(blockSize);
             if (prg.getType() == VMStandardFilters.VMSF_DELTA
                     || prg.getType() == VMStandardFilters.VMSF_RGB
