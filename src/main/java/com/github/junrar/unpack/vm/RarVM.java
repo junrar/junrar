@@ -41,6 +41,13 @@ public class RarVM {
 
     private static final int MAX3_UNPACK_CHANNELS = 1024;
 
+    /**
+     * Audio-filter channel cap (unrar {@code rarvm.cpp} {@code VMSF_AUDIO}: "In fact, audio
+     * channels never exceed 4"); the register carrying it is read from the filter announcement,
+     * so it is archive-controlled and needs the same bound the C++ applies.
+     */
+    private static final int MAX_AUDIO_CHANNELS = 128;
+
     private static final int regCount = 8;
 
     private static final long UINT_MASK = 0xffffFFFF; // ((long)2*(long)Integer.MAX_VALUE);
@@ -344,7 +351,16 @@ public class RarVM {
                     int srcPos = 0;
                     int destDataPos = dataSize;
                     setValue(false, mem, VM_GLOBALMEMADDR + 0x20, dataSize);
-                    if (dataSize >= VM_GLOBALMEMADDR / 2 || posR < 0) {
+                    // Width and PosR come from the filter announcement's optional init registers
+                    // (Unpack.addVMCode's InitMask loop), so both are archive-controlled. The C++
+                    // holds them in `uint` and rejects the block with
+                    // `DataSize<3 || Width>DataSize || PosR>2`; translated to `int`, R[0] below 3
+                    // makes `width` negative instead of wrapping past DataSize, so `upperPos`
+                    // becomes i + |width| and the predictor reads past the end of mem.
+                    if (dataSize >= VM_GLOBALMEMADDR / 2
+                            || dataSize < 3
+                            || Integer.compareUnsigned(width, dataSize) > 0
+                            || Integer.compareUnsigned(posR, 2) > 0) {
                         break;
                     }
                     for (int curChannel = 0; curChannel < channels; curChannel++) {
@@ -392,7 +408,12 @@ public class RarVM {
                     int destDataPos = dataSize;
                     // byte *SrcData=Mem,*DestData=SrcData+DataSize;
                     setValue(false, mem, VM_GLOBALMEMADDR + 0x20, dataSize);
-                    if (dataSize >= VM_GLOBALMEMADDR / 2) {
+                    // Same archive-controlled register as above, and the C++ bounds it with
+                    // `Channels>128 || Channels==0`. Without that bound the interleaving step
+                    // `i += channels` overflows int and turns the destination index negative.
+                    if (dataSize >= VM_GLOBALMEMADDR / 2
+                            || channels == 0
+                            || Integer.compareUnsigned(channels, MAX_AUDIO_CHANNELS) > 0) {
                         break;
                     }
                     for (int curChannel = 0; curChannel < channels; curChannel++) {
