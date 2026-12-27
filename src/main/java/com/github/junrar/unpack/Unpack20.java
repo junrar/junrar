@@ -396,6 +396,10 @@ public abstract class Unpack20 extends Unpack15 {
             } else if (Number == 16) {
                 N = (getbits() >>> 14) + 3;
                 addbits(2);
+                if (I == 0) {
+                    // A "repeat previous" code cannot be first; refuse (unpack20.cpp:222).
+                    return (false);
+                }
                 while (N-- > 0 && I < TableSize) {
                     Table[I] = Table[I - 1];
                     I++;
