@@ -746,6 +746,10 @@ public final class Unpack extends Unpack20 {
                     N = (fgetbits() >>> 9) + 11;
                     faddbits(7);
                 }
+                if (i == 0) {
+                    // A "repeat previous" code cannot be first; refuse (unpack30.cpp:703).
+                    return (false);
+                }
                 while (N-- > 0 && i < TableSize) {
                     table[i] = table[i - 1];
                     i++;
