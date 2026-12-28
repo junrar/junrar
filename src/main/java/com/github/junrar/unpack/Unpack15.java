@@ -589,7 +589,11 @@ public abstract class Unpack15 extends BitInput {
             return;
         }
         int destPtr = (unpPtr - distance) & Compress.MAXWINMASK;
-        if (distance == 1) {
+        // The two fast paths below address the window linearly, so they hold only while the
+        // run ends inside it. A run reaching the window end wraps to index 0, which only the
+        // masked loop does (unrar CopyString15 masks every byte it writes).
+        final boolean endsInsideWindow = unpPtr + length <= Compress.MAXWINSIZE;
+        if (distance == 1 && endsInsideWindow) {
             // Special case: if the distance is 1 we always copy the same value. We can skip reading
             // the array for
             // every value and only get it once
@@ -597,7 +601,7 @@ public abstract class Unpack15 extends BitInput {
             // update values for correct crc
             unpPtr += length;
             length = 0;
-        } else if (destPtr + length <= unpPtr) {
+        } else if (endsInsideWindow && destPtr + length <= unpPtr) {
             // Case: array elements to copy from destPtr do not overlap with unpPtr target values
             System.arraycopy(window, destPtr, window, unpPtr, length);
             // update values for correct crc

@@ -585,9 +585,11 @@ public final class Unpack extends Unpack20 {
 
         int destPtr = unpPtr - distance;
         // System.out.println(unpPtr+":"+distance);
-        if (destPtr >= 0
-                && destPtr < Compress.MAXWINSIZE - 260
-                && unpPtr < Compress.MAXWINSIZE - 260) {
+        // The three branches below address the window linearly, so they hold only while the
+        // run ends inside it; the 260-byte reserve they used to rely on is the LZ match
+        // ceiling and does not cover the PPM escape above, which passes up to 287. A run
+        // reaching the window end wraps to index 0, which only the masked loops do.
+        if (destPtr >= 0 && unpPtr + length <= Compress.MAXWINSIZE) {
             if (distance == 1) {
                 // Special case: if the distance is 1 we always copy the same value. We can skip
                 // reading the array for
