@@ -505,7 +505,7 @@ public final class Unpack extends Unpack20 {
 
                         FilteredData = new byte[FilteredDataSize];
                         for (int i = 0; i < FilteredDataSize; i++) {
-                            FilteredData[i] = NextPrg.getGlobalData().get(FilteredDataOffset + i);
+                            FilteredData[i] = rarVM.getMem()[FilteredDataOffset + i];
                         }
 
                         I++;
