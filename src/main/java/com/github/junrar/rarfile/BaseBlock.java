@@ -84,7 +84,16 @@ public class BaseBlock {
     protected short headCRC = 0;
     protected byte headerType = 0;
     protected short flags = 0;
-    protected short headerSize = 0;
+
+    /**
+     * The block's own declared size. A RAR3 {@code HeadSize} is an unsigned 16-bit field, so a
+     * legitimate header can declare up to 65535 bytes -- a file header carrying a long Unicode
+     * name, or a sub-block holding its payload inline, reaches well past half of that. Held as
+     * an {@code int} because a signed {@code short} reads every size from 32768 up as a negative
+     * number, and the header loop derives both the body read and the advance to the next block
+     * from this one value.
+     */
+    protected int headerSize = 0;
 
     private boolean brokenHeader;
 
@@ -110,7 +119,7 @@ public class BaseBlock {
         pos++;
         this.flags = Raw.readShortLittleEndian(baseBlockHeader, pos);
         pos += 2;
-        this.headerSize = Raw.readShortLittleEndian(baseBlockHeader, pos);
+        this.headerSize = Raw.readShortLittleEndian(baseBlockHeader, pos) & 0xFFFF;
     }
 
     /**
@@ -201,16 +210,16 @@ public class BaseBlock {
      * @param encrypted if the header is encrypted.
      * @return the header size, and the padded header size if the header is encrypted.
      */
-    public short getHeaderSize(boolean encrypted) {
+    public int getHeaderSize(boolean encrypted) {
         if (encrypted) {
-            return (short) (headerSize + getHeaderPaddingSize());
+            return headerSize + getHeaderPaddingSize();
         } else {
             return headerSize;
         }
     }
 
-    private short getHeaderPaddingSize() {
-        return (short) ((~headerSize + 1) & 0xF);
+    private int getHeaderPaddingSize() {
+        return (~headerSize + 1) & 0xF;
     }
 
     public UnrarHeadertype getHeaderType() {

@@ -78,7 +78,7 @@ public class MarkHeader extends BaseBlock {
         Raw.writeShortLittleEndian(d, 0, headCRC);
         d[2] = headerType;
         Raw.writeShortLittleEndian(d, 3, flags);
-        Raw.writeShortLittleEndian(d, 5, headerSize);
+        Raw.writeShortLittleEndian(d, 5, (short) headerSize);
 
         if (d[0] == 0x52) {
             if (d[1] == 0x45 && d[2] == 0x7e && d[3] == 0x5e) {

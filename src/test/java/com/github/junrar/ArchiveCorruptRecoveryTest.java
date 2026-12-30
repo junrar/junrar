@@ -406,6 +406,26 @@ class ArchiveCorruptRecoveryTest {
                 .containsExactly(entry("FILE1.TXT", "file1\r\n"), entry("FILE2.TXT", "file2\r\n"));
     }
 
+    /**
+     * A RAR3 block declares its own size in sixteen unsigned bits, so a legitimate header can
+     * declare up to 65535 bytes -- a file header carrying a long Unicode name, or a sub-block
+     * holding its payload inline, reaches well past half of that. Read into a signed short,
+     * every size from 32768 up comes back negative, and both sizes the loop derives from it go
+     * with it: the body read clamps to nothing, so the entry is skipped rather than listed, and
+     * the advance past the block lands behind the block, which ends enumeration and costs every
+     * entry after this point as well.
+     */
+    @Test
+    void aHeaderSizeAboveThirtyTwoKilobytesListsAndDoesNotEndEnumeration() throws Exception {
+        byte[] rar = splice(fixture(), paddedFileHeader("BIG.TXT", 0x8000));
+
+        assertThat(listAndExtract(rar))
+                .containsExactly(
+                        entry("FILE1.TXT", "file1\r\n"),
+                        entry("BIG.TXT", ""),
+                        entry("FILE2.TXT", "file2\r\n"));
+    }
+
     private static Map.Entry<String, String> entry(String name, String content) {
         return new java.util.AbstractMap.SimpleEntry<>(name, content);
     }
@@ -628,6 +648,21 @@ class ArchiveCorruptRecoveryTest {
         header[0] = (byte) (crc & 0xff);
         header[1] = (byte) ((crc >>> 8) & 0xff);
         return header;
+    }
+
+    /**
+     * A well-formed, dataless FILE header padded out to exactly {@code headerSize} bytes. The
+     * padding sits behind the name, where a real archive carries the extended fields this entry
+     * declares no flags for, so the block frames and parses with nothing else changed.
+     */
+    private static byte[] paddedFileHeader(String name, int headerSize) throws IOException {
+        byte[] nameBytes = name.getBytes(StandardCharsets.ISO_8859_1);
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.write(new byte[4]); // packSize: no data follows this block
+        writeFixedFields(body, nameBytes.length);
+        body.write(nameBytes);
+        body.write(new byte[headerSize - 7 - body.size()]);
+        return block(LONG_BLOCK, body.toByteArray());
     }
 
     private static byte[] block(int flags, byte[] body) throws IOException {
