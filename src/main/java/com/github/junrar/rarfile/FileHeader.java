@@ -506,7 +506,7 @@ public class FileHeader extends BlockHeader {
         // getDataStartOffset() fallback formula (positionInFile + getHeaderSize(...)), already
         // correct for RAR3, becomes correct for RAR 1.4 too -- no new field/formula. This was
         // P1's flagged "UNWIRED" seam and the most likely first extraction failure (P2 brief).
-        this.headerSize = (short) p.headSize;
+        this.headerSize = p.headSize;
 
         short f = 0;
         if (p.directory) {
